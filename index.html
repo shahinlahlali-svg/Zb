@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpinAvis - Gamifiez vos avis Google</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; }
+    .card-glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .spinning { animation: spin 3s cubic-bezier(0.17, 0.67, 0.12, 0.99) forwards; }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100">
+  <div id="app"></div>
+
+  <script>
+    // ==================== UTILS ====================
+    function slugify(text) {
+      return text.toLowerCase().trim()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/[\s_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') + '-' + Date.now().toString(36).slice(-4);
+    }
+
+    function encodeData(obj) {
+      try {
+        const json = JSON.stringify(obj);
+        const b64 = btoa(unescape(encodeURIComponent(json)));
+        return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      } catch { return ''; }
+    }
+
+    function decodeData(str) {
+      try {
+        let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const json = decodeURIComponent(escape(atob(b64)));
+        return JSON.parse(json);
+      } catch { return null; }
+    }
+
+    // ==================== STORAGE ====================
+    const Store = {
+      getAll() {
+        const data = localStorage.getItem('spinavis_businesses');
+        return data ? JSON.parse(data) : [];
+      },
+      save(business) {
+        const all = this.getAll();
+        const idx = all.findIndex(b => b.id === business.id);
+        if (idx >= 0) all[idx] = business;
+        else all.push(business);
+        localStorage.setItem('spinavis_businesses', JSON.stringify(all));
+      },
+      getBySlug(slug) {
+        return this.getAll().find(b => b.slug === slug) || null;
+      },
+      delete(id) {
+        const all = this.getAll().filter(b => b.id !== id);
+        localStorage.setItem('spinavis_businesses', JSON.stringify(all));
+      },
+      hasPlayedToday(slug) {
+        const key = `spinavis_played_${slug}`;
+        const data = localStorage.getItem(key);
+        if (!data) return { played: false, prize: null };
+        const { date, prize } = JSON.parse(data);
+        const today = new Date().toDateString();
+        return date === today ? { played: true, prize } : { played: false, prize: null };
+      },
+      markPlayed(slug, prize) {
+        const key = `spinavis_played_${slug}`;
+        localStorage.setItem(key, JSON.stringify({ date: new Date().toDateString(), prize }));
+      }
+    };
+
+    // ==================== ROUTER ====================
+    const Router = {
+      current: '',
+      navigate(path) {
+        window.location.hash = path;
+      },
+      getHash() {
+        return window.location.hash.slice(1) || 'home';
+      },
+      getParams() {
+        const hash = this.getHash();
+        const [path, query] = hash.split('?');
+        const params = new URLSearchParams(query || '');
+        return { path, query: Object.fromEntries(params) };
+      },
+      init(callback) {
+        window.addEventListener('hashchange', () => callback());
+        callback();
+      }
+    };
+
+    // ==================== COMPONENTS ====================
+    function HomePage() {
+      return `
+        <div class="min-h-screen bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950">
+          <!-- Hero -->
+          <div class="max-w-6xl mx-auto px-6 pt-20 pb-32 text-center">
+            <div class="inline-block mb-6 px-4 py-2 bg-yellow-500/10 border border-yellow-500/30 rounded-full text-yellow-500 text-sm font-semibold">
+              Solution de gamification des avis
+            </div>
+            <h1 class="text-6xl md:text-7xl font-black mb-6 bg-gradient-to-r from-yellow-400 to-yellow-600 bg-clip-text text-transparent">
+              Transformez vos clients en ambassadeurs
+            </h1>
+            <p class="text-xl md:text-2xl text-gray-300 mb-10 max-w-3xl mx-auto leading-relaxed">
+              SpinAvis gamifie vos avis Google avec une roulette de cadeaux interactive. Augmentez votre notation de 40% en 30 jours.
+            </p>
+            <div class="flex flex-col sm:flex-row gap-4 justify-center">
+              <button onclick="Router.navigate('dashboard')" class="px-8 py-4 bg-yellow-500 text-black font-bold rounded-xl hover:bg-yellow-400 transition text-lg">
+                Commencer gratuitement →
+              </button>
+              <button onclick="document.getElementById('demo').scrollIntoView({behavior:'smooth'})" class="px-8 py-4 bg-gray-800 text-white font-bold rounded-xl hover:bg-gray-700 transition text-lg border border-gray-700">
+                Voir la demo
+              </button>
+            </div>
+          </div>
+
+          <!-- Stats -->
+          <div class="max-w-5xl mx-auto px-6 pb-20">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+              <div class="card-glass p-8 rounded-2xl text-center">
+                <div class="text-5xl font-black text-yellow-500 mb-2">+127%</div>
+                <p class="text-gray-400">D'avis Google en moyenne</p>
+              </div>
+              <div class="card-glass p-8 rounded-2xl text-center">
+                <div class="text-5xl font-black text-yellow-500 mb-2">4.8★</div>
+                <p class="text-gray-400">Note moyenne obtenue</p>
+              </div>
+              <div class="card-glass p-8 rounded-2xl text-center">
+                <div class="text-5xl font-black text-yellow-500 mb-2">72h</div>
+                <p class="text-gray-400">Pour voir les premiers resultats</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Features -->
+          <div id="demo" class="max-w-6xl mx-auto px-6 py-20">
+            <h2 class="text-4xl font-black mb-12 text-center">Comment ca marche ?</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+              <div class="card-glass p-8 rounded-2xl">
+                <div class="text-4xl mb-4">📱</div>
+                <h3 class="text-2xl font-bold mb-3">1. Client scanne le QR</h3>
+                <p class="text-gray-400">Affichez le QR code sur votre comptoir ou imprimez le flyer. Le client scanne avec son telephone.</p>
+              </div>
+              <div class="card-glass p-8 rounded-2xl">
+                <div class="text-4xl mb-4">⭐</div>
+                <h3 class="text-2xl font-bold mb-3">2. Laisse un avis Google</h3>
+                <p class="text-gray-400">Il est redirige vers Google Reviews et laisse un avis 5 etoiles en 2 minutes.</p>
+              </div>
+              <div class="card-glass p-8 rounded-2xl">
+                <div class="text-4xl mb-4">🎰</div>
+                <h3 class="text-2xl font-bold mb-3">3. Tourne la roulette</h3>
+                <p class="text-gray-400">De retour dans votre etablissement, il montre son avis et tourne la roulette des cadeaux.</p>
+              </div>
+              <div class="card-glass p-8 rounded-2xl">
+                <div class="text-4xl mb-4">🎁</div>
+                <h3 class="text-2xl font-bold mb-3">4. Remporte un cadeau</h3>
+                <p class="text-gray-400">Il gagne instantanement : cafe offert, reduction 10%, dessert gratuit, etc.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- CTA Final -->
+          <div class="max-w-4xl mx-auto px-6 py-20 text-center">
+            <h2 class="text-4xl font-black mb-6">Pret a booster vos avis Google ?</h2>
+            <p class="text-xl text-gray-400 mb-8">Configuration en 5 minutes. Aucune carte bancaire requise.</p>
+            <button onclick="Router.navigate('dashboard')" class="px-10 py-5 bg-yellow-500 text-black font-bold rounded-xl hover:bg-yellow-400 transition text-xl">
+              Creer mon premier commerce →
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function DashboardPage() {
+      const businesses = Store.getAll();
+      return `
+        <div class="min-h-screen p-6">
+          <div class="max-w-4xl mx-auto">
+            <h1 class="text-3xl font-bold mb-6">Dashboard</h1>
+            <button onclick="openCreateModal()" class="mb-6 px-6 py-3 bg-yellow-500 text-black font-bold rounded-lg hover:bg-yellow-400">
+              + Nouveau Commerce
+            </button>
+            <div class="grid gap-4">
+              ${businesses.map(b => `
+                <div class="card-glass p-6 rounded-xl">
+                  <h3 class="text-xl font-bold mb-2">${b.name}</h3>
+                  <p class="text-sm text-gray-400 mb-4">${b.category}</p>
+                  <div class="flex gap-2">
+                    <button onclick="Router.navigate('flyer?id=${b.id}')" class="px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500">Flyer</button>
+                    <button onclick="Router.navigate('client?slug=${b.slug}&d=${encodeData(toPayload(b))}')" class="px-4 py-2 bg-green-600 rounded-lg hover:bg-green-500">Apercu Client</button>
+                    <button onclick="Store.delete('${b.id}'); render()" class="px-4 py-2 bg-red-600 rounded-lg hover:bg-red-500">Supprimer</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+        <div id="modal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center p-6 overflow-y-auto" onclick="if(event.target.id==='modal') closeModal()">
+          <div class="bg-gray-900 p-6 rounded-xl max-w-md w-full my-8" onclick="event.stopPropagation()">
+            <h2 class="text-2xl font-bold mb-4">Nouveau Commerce</h2>
+            <form onsubmit="createBusiness(event)">
+              <input type="text" id="name" placeholder="Nom du commerce" class="w-full mb-3 px-4 py-2 bg-gray-800 rounded-lg" required>
+              <input type="text" id="category" placeholder="Categorie (ex: Restaurant, Salon de coiffure)" class="w-full mb-3 px-4 py-2 bg-gray-800 rounded-lg" required>
+              <input type="text" id="slogan" placeholder="Slogan (optionnel)" class="w-full mb-3 px-4 py-2 bg-gray-800 rounded-lg">
+              <textarea id="promoText" placeholder="Texte promotionnel (optionnel)" class="w-full mb-3 px-4 py-2 bg-gray-800 rounded-lg resize-none" rows="3"></textarea>
+              <input type="url" id="googleLink" placeholder="Lien Google Reviews" class="w-full mb-3 px-4 py-2 bg-gray-800 rounded-lg" required>
+              <input type="color" id="color" value="#d4a017" class="w-full mb-3 h-12 rounded-lg">
+              
+              <div class="mb-3">
+                <label class="block text-sm font-semibold mb-2">Logo (optionnel)</label>
+                <input type="file" accept="image/*" onchange="handleLogoUpload(event)" class="w-full px-4 py-2 bg-gray-800 rounded-lg text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-yellow-500 file:text-black file:font-semibold hover:file:bg-yellow-400">
+                <div id="logo-preview" class="mt-2"></div>
+              </div>
+
+              <div class="mb-3">
+                <label class="block text-sm font-semibold mb-2">Photo principale (optionnel)</label>
+                <input type="file" accept="image/*" onchange="handleMainPhotoUpload(event)" class="w-full px-4 py-2 bg-gray-800 rounded-lg text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-yellow-500 file:text-black file:font-semibold hover:file:bg-yellow-400">
+                <div id="main-photo-preview" class="mt-2"></div>
+              </div>
+              
+              <div class="mb-4">
+                <label class="block text-sm font-semibold mb-2">Galerie photos (optionnel)</label>
+                <input type="file" accept="image/*" multiple onchange="handlePhotoUpload(event)" class="w-full px-4 py-2 bg-gray-800 rounded-lg text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-yellow-500 file:text-black file:font-semibold hover:file:bg-yellow-400">
+                <div id="photo-preview" class="mt-3 flex flex-wrap gap-2">
+                  <p class="text-gray-500 text-sm">Aucune photo ajoutee</p>
+                </div>
+              </div>
+              
+              <button type="submit" class="w-full py-3 bg-yellow-500 text-black font-bold rounded-lg hover:bg-yellow-400">Creer</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function ClientPage() {
+      const { query } = Router.getParams();
+      const slug = query.slug;
+      let business = query.d ? decodeData(query.d) : Store.getBySlug(slug);
+      
+      if (!business) {
+        return `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-red-400">Commerce introuvable</p></div>`;
+      }
+
+      const color = business.primaryColor || '#d4a017';
+      
+      return `
+        <div class="min-h-screen">
+          <div class="sticky top-0 z-20 bg-gray-900/80 backdrop-blur-md border-b border-gray-800">
+            <div class="max-w-lg mx-auto px-5 py-3 flex items-center gap-3">
+              <button onclick="Router.navigate('home')" class="w-8 h-8 rounded-full bg-gray-800 flex items-center justify-center hover:bg-gray-700">
+                ←
+              </button>
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold" style="background:${color}">
+                ${business.name[0].toUpperCase()}
+              </div>
+              <div class="flex-1 min-w-0">
+                <h1 class="font-bold text-sm truncate">${business.name}</h1>
+                <p class="text-xs text-gray-400 truncate">${business.category}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="max-w-lg mx-auto px-5 pt-4 pb-24">
+            <div class="card-glass rounded-2xl p-6 mb-5 text-center" style="border: 2px solid ${color}40">
+              <div class="w-14 h-14 rounded-full mx-auto mb-4 flex items-center justify-center" style="background:${color}15">
+                <span class="text-2xl">🎁</span>
+              </div>
+              <h2 class="font-bold text-lg mb-2">Laissez votre avis et gagnez un cadeau !</h2>
+              <p class="text-sm text-gray-400 mb-5">
+                Donnez votre avis sur Google, revenez ici et tentez votre chance sur la roulette de cadeaux.
+              </p>
+
+              <a href="${business.googleReviewLink}" target="_blank" class="flex items-center justify-center gap-2 w-full py-4 rounded-xl font-bold text-base mb-3 transition hover:opacity-90" style="background:${color}; color:#fff">
+                ⭐ Laisser mon avis Google
+              </a>
+
+              <button onclick="Router.navigate('spin?slug=${slug}&d=${query.d || ''}')" class="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl font-semibold text-sm border-2 transition hover:opacity-80" style="border-color:${color}50; color:${color}">
+                🎁 J'ai deja laisse mon avis — Tourner la roulette !
+              </button>
+
+              <p class="text-xs text-gray-400 mt-3">
+                La roulette se lance apres votre retour depuis Google
+              </p>
+            </div>
+
+            <!-- Photo Gallery -->
+            ${business.photos && business.photos.length > 0 ? `
+              <div class="mb-5">
+                <h3 class="font-bold text-lg mb-3">📸 Galerie Photos</h3>
+                <div class="grid grid-cols-2 gap-3">
+                  ${business.photos.map((photo, i) => `
+                    <div class="aspect-square rounded-xl overflow-hidden bg-gray-800 cursor-pointer hover:opacity-80 transition" onclick="openGallery(${i})">
+                      <img src="${photo}" alt="Photo ${i + 1}" class="w-full h-full object-cover">
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Promo Text -->
+            ${business.promoText ? `
+              <div class="card-glass rounded-2xl p-5 mb-5" style="border-color:${color}25">
+                <p class="leading-relaxed text-sm" style="color:${color}">
+                  ${business.promoText}
+                </p>
+              </div>
+            ` : ''}
+
+            <!-- Stars -->
+            <div class="flex items-center justify-center gap-1 mb-5">
+              <span class="text-2xl">⭐⭐⭐⭐⭐</span>
+              <span class="text-sm text-gray-400 ml-2">${business.reviewCount || 0} avis</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Gallery Modal -->
+        <div id="gallery-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-6" onclick="closeGallery()">
+          <button onclick="closeGallery()" class="absolute top-4 right-4 w-10 h-10 bg-white/10 rounded-full flex items-center justify-center hover:bg-white/20 transition text-2xl">
+            ×
+          </button>
+          <img id="gallery-img" src="" alt="" class="max-w-full max-h-full rounded-xl" onclick="event.stopPropagation()">
+        </div>
+      `;
+    }
+
+    function SpinPage() {
+      const { query } = Router.getParams();
+      const slug = query.slug;
+      let business = query.d ? decodeData(query.d) : Store.getBySlug(slug);
+      
+      if (!business) {
+        return `<div class="min-h-screen flex items-center justify-center p-6"><p class="text-red-400">Commerce introuvable</p></div>`;
+      }
+
+      const { played, prize } = Store.hasPlayedToday(slug);
+      const color = business.primaryColor || '#d4a017';
+      const prizes = business.prizes || [
+        { emoji: '☕', label: 'Cafe offert', color: '#8b4513' },
+        { emoji: '🍰', label: 'Dessert -50%', color: '#ff69b4' },
+        { emoji: '🎁', label: 'Cadeau surprise', color: '#9370db' },
+        { emoji: '🍕', label: 'Pizza gratuite', color: '#ff6347' },
+      ];
+
+      if (played) {
+        return `
+          <div class="min-h-screen flex items-center justify-center p-6">
+            <div class="text-center max-w-md">
+              <div class="text-6xl mb-4">${prize.emoji}</div>
+              <h2 class="text-2xl font-bold mb-2">Vous avez deja joue aujourd'hui !</h2>
+              <p class="text-gray-400 mb-4">Votre gain : <span class="font-bold" style="color:${color}">${prize.label}</span></p>
+              <p class="text-sm text-gray-500">Revenez demain pour retenter votre chance</p>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="min-h-screen flex items-center justify-center p-6">
+          <div class="text-center max-w-md">
+            <h1 class="text-3xl font-bold mb-6" style="color:${color}">Tournez la roulette !</h1>
+            <div id="wheel-container" class="mb-6"></div>
+            <button id="spin-btn" onclick="spinWheel('${slug}', ${JSON.stringify(prizes).replace(/"/g, '&quot;')})" class="px-8 py-4 font-bold rounded-xl text-white transition hover:opacity-90" style="background:${color}">
+              TOURNER
+            </button>
+            <div id="result" class="mt-6"></div>
+          </div>
+        </div>
+        <script>
+          const prizes = ${JSON.stringify(prizes)};
+          const wheelHTML = createWheel(prizes, '${color}');
+          document.getElementById('wheel-container').innerHTML = wheelHTML;
+        </script>
+      `;
+    }
+
+    function FlyerPage() {
+      const { query } = Router.getParams();
+      const business = Store.getAll().find(b => b.id === query.id);
+      if (!business) return `<div class="p-6">Commerce introuvable</div>`;
+
+      const color = business.primaryColor || '#d4a017';
+      const prizes = business.prizes || [];
+      const qrUrl = window.location.origin + window.location.pathname + '#client?slug=' + business.slug + '&d=' + encodeData(toPayload(business));
+      
+      return `
+        <div class="min-h-screen bg-gray-900 flex items-center justify-center p-6">
+          <div class="bg-white text-black rounded-2xl overflow-hidden shadow-2xl" style="width:148mm">
+            <div class="h-1" style="background:linear-gradient(90deg,transparent,${color},transparent)"></div>
+            
+            <div class="flex items-center justify-between p-4 border-b" style="border-color:${color}44">
+              <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-xl flex items-center justify-center text-white font-bold" style="background:${color}">
+                  ${business.name[0].toUpperCase()}
+                </div>
+                <div>
+                  <h1 class="font-bold text-sm">${business.name}</h1>
+                  <p class="text-xs text-gray-600 uppercase">${business.category}</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <div class="text-sm" style="color:${color}">⭐⭐⭐⭐⭐</div>
+                <p class="text-xs text-gray-600">Laissez votre avis</p>
+              </div>
+            </div>
+
+            <div class="text-center p-4">
+              <div class="inline-block px-3 py-1 rounded-full text-xs font-bold text-white mb-2" style="background:${color}">
+                SCANNEZ • NOTEZ • GAGNEZ
+              </div>
+              <h2 class="text-2xl font-bold leading-tight">Donnez votre avis,<br><span style="color:${color}">gagnez un cadeau !</span></h2>
+              <p class="text-xs text-gray-600 mt-1">${business.slogan || 'Scannez, notez et gagnez !'}</p>
+            </div>
+
+            <div class="flex gap-3 px-4 pb-4">
+              <div class="flex-1 text-center">
+                <div id="wheel-flyer"></div>
+                <p class="text-xs font-bold uppercase mt-2" style="color:${color}">Lots a gagner</p>
+                <div class="grid grid-cols-2 gap-1 mt-2">
+                  ${prizes.slice(0,6).map(p => `
+                    <div class="flex items-center gap-1 px-2 py-1 rounded text-xs" style="background:${p.color}22;border:1px solid ${p.color}55">
+                      <span>${p.emoji}</span>
+                      <span class="font-semibold">${p.label}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="w-56 flex flex-col gap-2">
+                <div class="bg-gray-100 p-2 rounded-lg">
+                  <p class="text-xs font-bold uppercase mb-2" style="color:${color}">Comment jouer ?</p>
+                  ${['Scannez le QR', 'Laissez un avis 5⭐', 'Revenez au comptoir', 'Tournez et gagnez !'].map((t, i) => `
+                    <div class="flex items-start gap-2 mb-1.5">
+                      <div class="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs font-bold" style="background:${['#d4a017','#e74c3c','#f39c12','#2ecc71'][i]}">${i+1}</div>
+                      <p class="text-xs pt-0.5">${t}</p>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <div class="bg-white p-2 rounded-lg border-2 text-center" style="border-color:${color}">
+                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(qrUrl)}" class="w-28 h-28 mx-auto rounded" />
+                  <p class="text-xs font-bold mt-1">Scannez pour<br>jouer et gagner</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between px-4 py-2 border-t text-xs" style="border-color:${color}33">
+              <span class="font-bold" style="color:${color}">SpinAvis</span>
+              <span class="text-gray-600">Boostez vos avis Google</span>
+            </div>
+          </div>
+          
+          <button onclick="window.print()" class="fixed top-4 right-4 px-6 py-3 bg-yellow-500 text-black font-bold rounded-lg">
+            Imprimer
+          </button>
+        </div>
+        <script>
+          document.getElementById('wheel-flyer').innerHTML = createWheel(${JSON.stringify(prizes)}, '${color}', 120);
+        </script>
+      `;
+    }
+
+    // ==================== HELPERS ====================
+    function toPayload(business) {
+      return {
+        name: business.name,
+        category: business.category,
+        slogan: business.slogan,
+        primaryColor: business.primaryColor,
+        googleReviewLink: business.googleReviewLink,
+        prizes: business.prizes
+      };
+    }
+
+    function openCreateModal() {
+      currentPhotos = [];
+      currentLogo = '';
+      currentMainPhoto = '';
+      updatePhotoPreview();
+      document.getElementById('logo-preview').innerHTML = '';
+      document.getElementById('main-photo-preview').innerHTML = '';
+      document.getElementById('modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal').classList.add('hidden');
+    }
+
+    let currentPhotos = [];
+    let currentLogo = '';
+    let currentMainPhoto = '';
+    
+    function handleLogoUpload(e) {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          currentLogo = event.target.result;
+          document.getElementById('logo-preview').innerHTML = `
+            <img src="${currentLogo}" class="w-20 h-20 object-cover rounded-lg mt-2">
+          `;
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    function handleMainPhotoUpload(e) {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          currentMainPhoto = event.target.result;
+          document.getElementById('main-photo-preview').innerHTML = `
+            <img src="${currentMainPhoto}" class="w-full h-32 object-cover rounded-lg mt-2">
+          `;
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+    
+    function openGallery(index) {
+      const modal = document.getElementById('gallery-modal');
+      const img = document.getElementById('gallery-img');
+      const { query } = Router.getParams();
+      const business = query.d ? decodeData(query.d) : Store.getBySlug(query.slug);
+      if (business && business.photos && business.photos[index]) {
+        img.src = business.photos[index];
+        modal.classList.remove('hidden');
+      }
+    }
+
+    function closeGallery() {
+      document.getElementById('gallery-modal').classList.add('hidden');
+    }
+
+    function handlePhotoUpload(e) {
+      const files = Array.from(e.target.files);
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          currentPhotos.push(event.target.result);
+          updatePhotoPreview();
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function updatePhotoPreview() {
+      const preview = document.getElementById('photo-preview');
+      if (currentPhotos.length === 0) {
+        preview.innerHTML = '<p class="text-gray-500 text-sm">Aucune photo ajoutee</p>';
+      } else {
+        preview.innerHTML = currentPhotos.map((photo, i) => `
+          <div class="relative group">
+            <img src="${photo}" class="w-20 h-20 object-cover rounded-lg">
+            <button type="button" onclick="removePhoto(${i})" class="absolute -top-2 -right-2 w-6 h-6 bg-red-500 rounded-full text-white text-xs opacity-0 group-hover:opacity-100 transition">×</button>
+          </div>
+        `).join('');
+      }
+    }
+
+    function removePhoto(index) {
+      currentPhotos.splice(index, 1);
+      updatePhotoPreview();
+    }
+
+    function createBusiness(e) {
+      e.preventDefault();
+      const business = {
+        id: 'biz_' + Date.now(),
+        slug: slugify(document.getElementById('name').value),
+        name: document.getElementById('name').value,
+        category: document.getElementById('category').value,
+        slogan: document.getElementById('slogan').value,
+        promoText: document.getElementById('promoText').value,
+        googleReviewLink: document.getElementById('googleLink').value,
+        primaryColor: document.getElementById('color').value,
+        logoUrl: currentLogo,
+        mainPhotoUrl: currentMainPhoto,
+        photos: currentPhotos,
+        reviewCount: 0,
+        prizes: [
+          { emoji: '☕', label: 'Cafe offert', color: '#8b4513' },
+          { emoji: '🍰', label: 'Dessert -50%', color: '#ff69b4' },
+          { emoji: '🎁', label: 'Cadeau surprise', color: '#9370db' },
+          { emoji: '🍕', label: 'Pizza gratuite', color: '#ff6347' },
+        ]
+      };
+      Store.save(business);
+      currentPhotos = [];
+      currentLogo = '';
+      currentMainPhoto = '';
+      e.target.reset();
+      closeModal();
+      render();
+    }
+
+    function createWheel(prizes, color, size = 160) {
+      const n = prizes.length;
+      const arc = (2 * Math.PI) / n;
+      const cx = size / 2, cy = size / 2;
+      const r = size / 2 - 8;
+      
+      let paths = '';
+      prizes.forEach((p, i) => {
+        const a0 = -Math.PI / 2 + i * arc;
+        const a1 = a0 + arc;
+        const sx = cx + r * Math.cos(a0);
+        const sy = cy + r * Math.sin(a0);
+        const ex = cx + r * Math.cos(a1);
+        const ey = cy + r * Math.sin(a1);
+        const lg = arc > Math.PI ? 1 : 0;
+        
+        paths += `<path d="M ${cx} ${cy} L ${sx} ${sy} A ${r} ${r} 0 ${lg} 1 ${ex} ${ey} Z" fill="${p.color}"/>`;
+        
+        const mid = a0 + arc / 2;
+        const lx = cx + r * 0.66 * Math.cos(mid);
+        const ly = cy + r * 0.66 * Math.sin(mid);
+        const deg = (mid * 180 / Math.PI) + 90;
+        
+        paths += `<g transform="translate(${lx},${ly}) rotate(${deg})">
+          <text y="-8" text-anchor="middle" font-size="14">${p.emoji}</text>
+          <text y="8" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">${p.label}</text>
+        </g>`;
+      });
+      
+      return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+        ${paths}
+        <circle cx="${cx}" cy="${cy}" r="${size*0.1}" fill="${color}"/>
+        <polygon points="${cx},${cy-r-10} ${cx-8},${cy-r+3} ${cx+8},${cy-r+3}" fill="${color}"/>
+      </svg>`;
+    }
+
+    function spinWheel(slug, prizes) {
+      const wheel = document.getElementById('wheel-container').children[0];
+      const btn = document.getElementById('spin-btn');
+      btn.disabled = true;
+      
+      const winner = prizes[Math.floor(Math.random() * prizes.length)];
+      const rotations = 5 + Math.random() * 3;
+      const finalAngle = rotations * 360;
+      
+      wheel.style.transition = 'transform 3s cubic-bezier(0.17, 0.67, 0.12, 0.99)';
+      wheel.style.transform = `rotate(${finalAngle}deg)`;
+      
+      setTimeout(() => {
+        confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+        Store.markPlayed(slug, winner);
+        document.getElementById('result').innerHTML = `
+          <div class="text-center">
+            <div class="text-6xl mb-4">${winner.emoji}</div>
+            <h2 class="text-2xl font-bold mb-2">Felicitations !</h2>
+            <p class="text-lg" style="color:${winner.color}">${winner.label}</p>
+            <p class="text-sm text-gray-400 mt-4">Montrez cet ecran au comptoir</p>
+          </div>
+        `;
+        btn.classList.add('hidden');
+      }, 3000);
+    }
+
+    // ==================== RENDER ====================
+    function render() {
+      const { path } = Router.getParams();
+      let html = '';
+      
+      if (path === 'home' || path === '') html = HomePage();
+      else if (path === 'dashboard') html = DashboardPage();
+      else if (path === 'client') html = ClientPage();
+      else if (path === 'spin') html = SpinPage();
+      else if (path === 'flyer') html = FlyerPage();
+      else html = '<div class="p-6">Page non trouvee</div>';
+      
+      document.getElementById('app').innerHTML = html;
+    }
+
+    Router.init(render);
+  </script>
+</body>
+</html>
